@@ -1493,6 +1493,65 @@ export function deleteChatMessagesFrom(messageId: string) {
     dispatchDeletedMessages(deletedMessages);
 }
 
+/**
+ * Replace all messages after `beforeAnchorMsgId` in a session with `nextTailMessages`.
+ * Used by the retry branch switcher to swap whole assistant reply rounds atomically.
+ */
+export function replaceSessionMessagesAfterAnchor(
+    sessionId: string,
+    beforeAnchorMsgId: string | null,
+    nextTailMessages: ChatMessage[],
+): ChatMessage[] {
+    const ordered = getSortedSessionMessages(sessionId);
+    let cutIndex = 0;
+    if (beforeAnchorMsgId !== null) {
+        const anchorIdx = ordered.findIndex(m => m.id === beforeAnchorMsgId);
+        cutIndex = anchorIdx >= 0 ? anchorIdx + 1 : ordered.length;
+    }
+
+    const removed = ordered.slice(cutIndex);
+    if (removed.length > 0) {
+        const removedIds = removed.map(m => m.id);
+        const removedIdSet = new Set(removedIds);
+        _messagesCache = _messagesCache.filter(m => m.sessionId !== sessionId || !removedIdSet.has(m.id));
+        dbDeleteMessagesByIds(removedIds);
+    }
+
+    const prefix = ordered.slice(0, cutIndex);
+    const baseOrder = prefix.length > 0
+        ? ((getStableMessageOrder(prefix[prefix.length - 1]) ?? (prefix.length - 1)) + 1)
+        : 0;
+
+    const inserted: ChatMessage[] = nextTailMessages.map((msg, idx) => ({
+        ...msg,
+        sessionId,
+        order: baseOrder + idx,
+    }));
+
+    if (inserted.length > 0) {
+        _messagesCache.push(...inserted);
+        dbPutMessages(inserted);
+    }
+    reindexSessionMessageOrders(sessionId);
+
+    const lastMsg = getLastVisibleSessionMessage(sessionId);
+    const sessions = loadChatSessions();
+    const sessIdx = sessions.findIndex(s => s.id === sessionId);
+    if (sessIdx !== -1) {
+        if (lastMsg) {
+            sessions[sessIdx].lastMessageId = lastMsg.id;
+            sessions[sessIdx].lastMessagePreview = getChatMessagePreview(lastMsg);
+            sessions[sessIdx].updatedAt = lastMsg.createdAt;
+        } else {
+            sessions[sessIdx].lastMessageId = undefined;
+            sessions[sessIdx].lastMessagePreview = "";
+        }
+        saveChatSessions(sessions);
+    }
+
+    return getSortedSessionMessages(sessionId);
+}
+
 export function deleteChatMessagesByIds(sessionId: string, messageIds: string[]): number {
     const targetIds = new Set(messageIds);
     if (targetIds.size === 0) return 0;

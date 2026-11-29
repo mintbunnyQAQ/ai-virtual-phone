@@ -1,7 +1,8 @@
 "use client";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, replaceSessionMessagesAfterAnchor, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled } from "@/lib/chat-storage";
+import { OnlineRetryBranchState, OfflineRetryBranchState, loadOnlineRetryBranchState, saveOnlineRetryBranchState, clearOnlineRetryBranchState, loadOfflineRetryBranchState, saveOfflineRetryBranchState, clearOfflineRetryBranchState } from "@/lib/chat-retry-branches";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
@@ -1085,6 +1086,16 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [liveCSS, setLiveCSS] = useState(session.customCSS || "");
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [transientMessages, setTransientMessages] = useState<ChatMessage[]>([]);
+    const [retryState, setRetryState] = useState<OnlineRetryBranchState | null>(() => loadOnlineRetryBranchState(session.id));
+    const [offlineRetryState, setOfflineRetryState] = useState<OfflineRetryBranchState | null>(() => loadOfflineRetryBranchState(session.id));
+    const updateOnlineRetryState = useCallback((next: OnlineRetryBranchState | null) => {
+        setRetryState(next);
+        saveOnlineRetryBranchState(session.id, next);
+    }, [session.id]);
+    const updateOfflineRetryState = useCallback((next: OfflineRetryBranchState | null) => {
+        setOfflineRetryState(next);
+        saveOfflineRetryBranchState(session.id, next);
+    }, [session.id]);
     const [stickerReady, setStickerReady] = useState(false);
     const [character, setCharacter] = useState<Character | null>(() => {
         const chars = loadCharacters();
@@ -1762,6 +1773,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineTarget(null);
         setEditingOfflineContent("");
         setOfflineTurns(loadChatOfflineTurns(session.id));
+        setRetryState(loadOnlineRetryBranchState(session.id));
+        setOfflineRetryState(loadOfflineRetryBranchState(session.id));
 
         // Prewarm sticker cache for all relevant characters, then load messages
         const allMsgs = loadChatMessages(session.id);
@@ -3447,6 +3460,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return false;
         }
         cancelFollowUp(session.id);
+        if (retryState) updateOnlineRetryState(null);
 
         if (mediaType === "poke") {
             const pokeSender = userIdentity?.name || "你";
@@ -3488,6 +3502,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (!trimmed) return false;
 
         cancelFollowUp(session.id);
+        if (retryState) updateOnlineRetryState(null);
         setQuotingMessage(null);
 
         const newMsg = pushChatMessage({
@@ -3974,6 +3989,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
         // Cancel any pending follow-up for this session
         cancelFollowUp(session.id);
+        if (retryState) updateOnlineRetryState(null);
 
         // If quoting a message, send as quote type
         const isQuoting = !!quotingMessage;
@@ -4170,6 +4186,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (!currentText && !(session.isGroup && session.isSpectator)) return false;
 
         cancelFollowUp(session.id);
+        if (offlineRetryState) updateOfflineRetryState(null);
         setShowPlusMenu(false);
         setShowEmojiPanel(false);
         setShowStickerPanel(false);
@@ -4293,13 +4310,45 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const handleOfflineDeleteTurn = (turnId: string) => {
+        if (offlineRetryState) updateOfflineRetryState(null);
         setOfflineTurns(deleteChatOfflineTurn(session.id, turnId));
         setActiveOfflineTarget(null);
     };
 
     const handleOfflineDeleteTurnsFrom = (turnId: string) => {
+        if (offlineRetryState) updateOfflineRetryState(null);
         setOfflineTurns(deleteChatOfflineTurnsFrom(session.id, turnId));
         setActiveOfflineTarget(null);
+    };
+
+    const switchOfflineRetryBranch = (nextIndex: number) => {
+        if (!offlineRetryState || isOfflineGenerating) return;
+        if (nextIndex < 0 || nextIndex >= offlineRetryState.branches.length || nextIndex === offlineRetryState.activeIndex) return;
+        const currentAllTurns = loadChatOfflineTurns(session.id);
+        let cutIdx = 0;
+        if (offlineRetryState.beforeAnchorTurnId !== null) {
+            const anchorIdx = currentAllTurns.findIndex(t => t.id === offlineRetryState.beforeAnchorTurnId);
+            cutIdx = anchorIdx >= 0 ? anchorIdx + 1 : currentAllTurns.length;
+        }
+        const currentTail = currentAllTurns.slice(cutIdx);
+        const updatedBranches = offlineRetryState.branches.map((branch, idx) =>
+            idx === offlineRetryState.activeIndex && currentTail.length > 0 ? currentTail : branch
+        );
+        const targetBranch = updatedBranches[nextIndex] || [];
+        const nextTurns = [...currentAllTurns.slice(0, cutIdx), ...targetBranch];
+        saveChatOfflineTurns(session.id, nextTurns);
+        setOfflineTurns(nextTurns);
+        updateOfflineRetryState({
+            ...offlineRetryState,
+            branches: updatedBranches,
+            activeIndex: nextIndex,
+        });
+    };
+
+    const confirmOfflineRetryBranch = () => {
+        if (!offlineRetryState || isOfflineGenerating) return;
+        updateOfflineRetryState(null);
+        showChatToast("已确认当前轮次");
     };
 
     const handleOfflineRetryFrom = async (turnId: string) => {
@@ -4307,15 +4356,36 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             showChatToast("线下回复生成中");
             return;
         }
-        const idx = offlineTurns.findIndex(turn => turn.id === turnId);
+        const allTurns = loadChatOfflineTurns(session.id);
+        const idx = allTurns.findIndex(turn => turn.id === turnId);
         if (idx < 0) return;
-        const targetTurn = offlineTurns[idx];
-        const baseTurns = offlineTurns.slice(0, idx);
+        const targetTurn = allTurns[idx];
+        const baseTurns = allTurns.slice(0, idx);
+        const currentTail = allTurns.slice(idx);
+        const beforeAnchorTurnId = idx > 0 ? allTurns[idx - 1].id : null;
         const retryInput = targetTurn.userContent.trim();
-        if (!retryInput) {
+        if (!retryInput && !(session.isGroup && session.isSpectator)) {
             showChatToast("这一轮没有可重试的用户输入");
             return;
         }
+
+        // 保存当前轮次快照到重试分支池
+        let existingBranches: ChatOfflineTurn[][];
+        let prevActiveIdx = 0;
+        if (offlineRetryState && offlineRetryState.beforeAnchorTurnId === beforeAnchorTurnId) {
+            existingBranches = offlineRetryState.branches.map((b, i) =>
+                i === offlineRetryState.activeIndex && currentTail.length > 0 ? currentTail : b
+            );
+            prevActiveIdx = offlineRetryState.activeIndex;
+        } else {
+            existingBranches = currentTail.length > 0 ? [currentTail] : [];
+            prevActiveIdx = 0;
+        }
+        updateOfflineRetryState({
+            beforeAnchorTurnId,
+            branches: existingBranches,
+            activeIndex: prevActiveIdx,
+        });
 
         cancelFollowUp(session.id);
         setActiveOfflineTarget(null);
@@ -4339,16 +4409,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const onOfflineDelta = (delta: string) => {
                 if (!isCurrentOfflineRun()) return;
                 offlineStreamAccumRef.current += delta;
-                // 线下预览解析合并到 rAF 下一帧：每帧最多一次全文解析+setState（与首次发送路径对齐）
                 if (offlineStreamFrameRef.current) return;
                 offlineStreamFrameRef.current = window.requestAnimationFrame(() => {
                     offlineStreamFrameRef.current = 0;
                     if (!isCurrentOfflineRun()) return;
-                    // 与引擎顺序一致：先按预设 strip_texts 清洗原文，再解析（避免剔除文本影响 XML 结构时预览与最终结果不一致）
                     const previewRaw = stripLiteralTexts(offlineStreamAccumRef.current, streamPreviewTagConfig.stripTexts);
                     const parsed = parseOfflineResponse(previewRaw, streamPreviewTagConfig.summaryTag);
-                    // 流式碎片阶段 XML 标签可能未闭合：content 提取不到时，剥掉开标签残片直接显示原文；
-                    // 思维链/自定义摘要标签按当前预设整块隐藏，避免生成过程中闪现（与引擎最终清洗同源）
                     const previewContent = (parsed.content
                         ? stripXmlTagBlocks(parsed.content, [streamPreviewTagConfig.summaryTag, ...streamPreviewTagConfig.offlineThinking])
                         : stripXmlTagBlocks(previewRaw, [streamPreviewTagConfig.summaryTag, ...streamPreviewTagConfig.offlineThinking])
@@ -4376,11 +4442,26 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 thinkingText: result.thinking,
                 thinkingTag: result.thinkingTag,
             });
-            setOfflineTurns([...baseTurns, saved]);
+            const nextTurns = [...baseTurns, saved];
+            setOfflineTurns(nextTurns);
+            const nextBranches = [...existingBranches, [saved]];
+            updateOfflineRetryState({
+                beforeAnchorTurnId,
+                branches: nextBranches,
+                activeIndex: nextBranches.length - 1,
+            });
         } catch (error: any) {
-            if (!isCurrentOfflineRun() || isAbortLikeError(error)) return;
-            offlineTextInputRef.current?.setText(retryInput);
-            showChatToast(`线下重试失败: ${error?.message || String(error)}`, 3000);
+            if (!isCurrentOfflineRun()) return;
+            // 生成报错或被中断时回滚恢复重试前的分支，绝不丢失原对话
+            const fallbackBranch = existingBranches[prevActiveIdx] || [];
+            if (fallbackBranch.length > 0) {
+                const restoredTurns = [...baseTurns, ...fallbackBranch];
+                saveChatOfflineTurns(session.id, restoredTurns);
+                setOfflineTurns(restoredTurns);
+            }
+            if (!isAbortLikeError(error)) {
+                showChatToast(`线下重试失败: ${error?.message || String(error)}`, 3000);
+            }
         } finally {
             if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
             setPendingOfflineUserText("");
@@ -4391,15 +4472,93 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     };
 
+    const switchOnlineRetryBranch = (nextIndex: number) => {
+        if (!retryState || isGenerating) return;
+        if (nextIndex < 0 || nextIndex >= retryState.branches.length || nextIndex === retryState.activeIndex) return;
+        const allMsgs = loadChatMessages(session.id);
+        let cutIdx = 0;
+        if (retryState.beforeAnchorMsgId !== null) {
+            const anchorIdx = allMsgs.findIndex(m => m.id === retryState.beforeAnchorMsgId);
+            cutIdx = anchorIdx >= 0 ? anchorIdx + 1 : allMsgs.length;
+        }
+        const currentTail = allMsgs.slice(cutIdx);
+        const updatedBranches = retryState.branches.map((branch, idx) =>
+            idx === retryState.activeIndex && currentTail.length > 0 ? currentTail : branch
+        );
+        const targetBranch = updatedBranches[nextIndex] || [];
+        const updatedAll = replaceSessionMessagesAfterAnchor(
+            session.id,
+            retryState.beforeAnchorMsgId,
+            targetBranch,
+        );
+        applyStoredMessageWindow(updatedAll);
+        updateOnlineRetryState({
+            ...retryState,
+            branches: updatedBranches,
+            activeIndex: nextIndex,
+        });
+    };
+
+    const confirmOnlineRetryBranch = () => {
+        if (!retryState || isGenerating) return;
+        updateOnlineRetryState(null);
+        showChatToast("已确认当前轮次");
+    };
+
     const handleRetry = async (msgId: string) => {
-        const msgIndex = messages.findIndex(m => m.id === msgId);
-        if (msgIndex === -1 || messages[msgIndex].role !== "assistant") return;
+        if (isGenerating) {
+            showChatToast("请先等待当前回复完成");
+            return;
+        }
+        const allMsgs = loadChatMessages(session.id);
+        const rawIndex = allMsgs.findIndex(m => m.id === msgId);
+        if (rawIndex === -1 || allMsgs[rawIndex].role !== "assistant") return;
 
-        const contextMessages = messages.slice(0, msgIndex);
+        // 若长按的是 AI 本轮多条气泡中的某一条，自动对齐到该轮连续 AI 回复的第一条气泡，
+        // 保证整轮对话一并归档与重生成（同时兼容在同一锚点连续重试）
+        let cutIndex = rawIndex;
+        if (retryState) {
+            const stateAnchorIdx = retryState.beforeAnchorMsgId !== null
+                ? allMsgs.findIndex(m => m.id === retryState.beforeAnchorMsgId)
+                : -1;
+            const stateCutIdx = retryState.beforeAnchorMsgId === null ? 0 : (stateAnchorIdx >= 0 ? stateAnchorIdx + 1 : -1);
+            if (stateCutIdx >= 0 && rawIndex >= stateCutIdx) {
+                cutIndex = stateCutIdx;
+            }
+        } else {
+            while (cutIndex > 0 && allMsgs[cutIndex - 1].role !== "user" && !isSystemInstructionMessage(allMsgs[cutIndex - 1])) {
+                if (allMsgs[cutIndex - 1].role === "system" && allMsgs[cutIndex - 1].content.includes("已添加了")) break;
+                cutIndex -= 1;
+            }
+        }
 
-        // Delete this message and everything after it
-        deleteChatMessagesFrom(msgId);
-        setMessages(prev => prev.slice(0, msgIndex));
+        const firstMsgToRemove = allMsgs[cutIndex];
+        if (!firstMsgToRemove) return;
+        const beforeAnchorMsgId = cutIndex > 0 ? allMsgs[cutIndex - 1].id : null;
+        const contextMessages = allMsgs.slice(0, cutIndex);
+        const currentTail = allMsgs.slice(cutIndex);
+
+        let existingBranches: ChatMessage[][];
+        let prevActiveIdx = 0;
+        if (retryState && retryState.beforeAnchorMsgId === beforeAnchorMsgId) {
+            existingBranches = retryState.branches.map((b, i) =>
+                i === retryState.activeIndex && currentTail.length > 0 ? currentTail : b
+            );
+            prevActiveIdx = retryState.activeIndex;
+        } else {
+            existingBranches = currentTail.length > 0 ? [currentTail] : [];
+            prevActiveIdx = 0;
+        }
+
+        updateOnlineRetryState({
+            beforeAnchorMsgId,
+            branches: existingBranches,
+            activeIndex: prevActiveIdx,
+        });
+
+        // 截断当前消息列表并重新生成
+        deleteChatMessagesFrom(firstMsgToRemove.id);
+        applyStoredMessageWindow(contextMessages);
         setActiveMessageId(null);
 
         // Cancel any pending follow-up for this session
@@ -4410,6 +4569,35 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             errorPrefix: "重试失败",
             onDecline: triggerReply,
         });
+
+        // 生成结束后将新生成的轮次归档进 branches
+        const afterMsgs = loadChatMessages(session.id);
+        let afterCutIdx = 0;
+        if (beforeAnchorMsgId !== null) {
+            const idx = afterMsgs.findIndex(m => m.id === beforeAnchorMsgId);
+            afterCutIdx = idx >= 0 ? idx + 1 : afterMsgs.length;
+        }
+        const newlyGenerated = afterMsgs.slice(afterCutIdx);
+        const hasValidAssistantReply = newlyGenerated.some(m => m.role === "assistant");
+
+        if (hasValidAssistantReply) {
+            const nextBranches = [...existingBranches, newlyGenerated];
+            updateOnlineRetryState({
+                beforeAnchorMsgId,
+                branches: nextBranches,
+                activeIndex: nextBranches.length - 1,
+            });
+        } else if (existingBranches.length > 0) {
+            // 若报错或被中途停止且没有产生有效 AI 回复，自动恢复重试前的那一轮，保证原对话不丢失
+            const fallbackBranch = existingBranches[prevActiveIdx] || existingBranches[existingBranches.length - 1];
+            const restored = replaceSessionMessagesAfterAnchor(session.id, beforeAnchorMsgId, fallbackBranch);
+            applyStoredMessageWindow(restored);
+            updateOnlineRetryState({
+                beforeAnchorMsgId,
+                branches: existingBranches,
+                activeIndex: prevActiveIdx,
+            });
+        }
     };
 
     const handleRetractMessage = (msgId: string) => {
@@ -4868,6 +5056,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             m.sessionId === session.id && compareChatMessages(m, targetMsg) >= 0
         ));
         void deleteWeixinCloudBeforeLocal(targetMessages, () => {
+            if (retryState) updateOnlineRetryState(null);
             deleteChatMessagesFrom(msgId);
             syncMessagesFromStorage();
         });
@@ -5668,6 +5857,66 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 )}
                             </div>
                         )}
+                        {offlineRetryState && offlineRetryState.branches.length > 0 && (
+                            <div className="flex items-center justify-center gap-1.5 py-2 px-3 mx-auto my-2 rounded-full bg-[var(--c-card-bg,rgba(0,0,0,0.05))] border border-[var(--c-border,rgba(128,128,128,0.18))] shadow-sm max-w-[92%] flex-wrap select-none" data-ui="offline-retry-bar">
+                                <button
+                                    type="button"
+                                    disabled={isOfflineGenerating || offlineRetryState.activeIndex <= 0}
+                                    onClick={() => switchOfflineRetryBranch(offlineRetryState.activeIndex - 1)}
+                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                    aria-label="上一轮"
+                                    title="上一轮"
+                                >
+                                    <ChevronLeft size={16} strokeWidth={2} />
+                                </button>
+                                <div className="flex items-center gap-1 px-1">
+                                    {offlineRetryState.branches.map((_, idx) => {
+                                        const isCurrent = !isOfflineGenerating && idx === offlineRetryState.activeIndex;
+                                        return (
+                                            <button
+                                                key={`offline-retry-branch-${idx}`}
+                                                type="button"
+                                                disabled={isOfflineGenerating}
+                                                onClick={() => switchOfflineRetryBranch(idx)}
+                                                className={`min-w-[26px] h-[26px] px-1.5 rounded-full ts-12 font-medium flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                                    isCurrent
+                                                        ? "bg-[var(--c-accent,#111)] text-white shadow-xs"
+                                                        : "text-[var(--c-text-sub,#666)] hover:bg-[var(--c-input)]"
+                                                }`}
+                                            >
+                                                {idx + 1}
+                                            </button>
+                                        );
+                                    })}
+                                    {isOfflineGenerating && (
+                                        <span className="min-w-[26px] h-[26px] px-2 rounded-full ts-12 font-medium flex items-center justify-center bg-[var(--c-input)] text-[var(--c-text-sub)] animate-pulse">
+                                            {offlineRetryState.branches.length + 1}…
+                                        </span>
+                                    )}
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={isOfflineGenerating || offlineRetryState.activeIndex >= offlineRetryState.branches.length - 1}
+                                    onClick={() => switchOfflineRetryBranch(offlineRetryState.activeIndex + 1)}
+                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                    aria-label="下一轮"
+                                    title="下一轮"
+                                >
+                                    <ChevronRight size={16} strokeWidth={2} />
+                                </button>
+                                <div className="w-[1px] h-4 bg-[var(--c-border,rgba(128,128,128,0.22))] mx-0.5" />
+                                <button
+                                    type="button"
+                                    disabled={isOfflineGenerating}
+                                    onClick={confirmOfflineRetryBranch}
+                                    className="h-[26px] px-2.5 rounded-full ts-12 font-medium flex items-center gap-1 bg-[var(--c-accent,#111)] text-white disabled:opacity-40 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                                    title="确认选用当前轮次"
+                                >
+                                    <Check size={13} strokeWidth={2.4} />
+                                    <span>完成</span>
+                                </button>
+                            </div>
+                        )}
                     </div>
                 )}
                 {!offlineMode && hasMore && (
@@ -6200,6 +6449,66 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         ) : null}
                     </div>
                 )}
+                {!offlineMode && retryState && retryState.branches.length > 0 && (
+                    <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 mx-auto my-1 rounded-full bg-[var(--c-card-bg,rgba(255,255,255,0.86))] backdrop-blur-md border border-[var(--c-border,rgba(128,128,128,0.18))] shadow-sm max-w-[92%] flex-wrap select-none" data-ui="online-retry-bar">
+                        <button
+                            type="button"
+                            disabled={isGenerating || retryState.activeIndex <= 0}
+                            onClick={() => switchOnlineRetryBranch(retryState.activeIndex - 1)}
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                            aria-label="上一轮"
+                            title="上一轮"
+                        >
+                            <ChevronLeft size={16} strokeWidth={2} />
+                        </button>
+                        <div className="flex items-center gap-1 px-1">
+                            {retryState.branches.map((_, idx) => {
+                                const isCurrent = !isGenerating && idx === retryState.activeIndex;
+                                return (
+                                    <button
+                                        key={`online-retry-branch-${idx}`}
+                                        type="button"
+                                        disabled={isGenerating}
+                                        onClick={() => switchOnlineRetryBranch(idx)}
+                                        className={`min-w-[26px] h-[26px] px-1.5 rounded-full ts-12 font-medium flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                            isCurrent
+                                                ? "bg-[var(--c-accent,#111)] text-white shadow-xs"
+                                                : "text-[var(--c-text-sub,#666)] hover:bg-[var(--c-input)]"
+                                        }`}
+                                    >
+                                        {idx + 1}
+                                    </button>
+                                );
+                            })}
+                            {isGenerating && (
+                                <span className="min-w-[26px] h-[26px] px-2 rounded-full ts-12 font-medium flex items-center justify-center bg-[var(--c-input)] text-[var(--c-text-sub)] animate-pulse">
+                                    {retryState.branches.length + 1}…
+                                </span>
+                            )}
+                        </div>
+                        <button
+                            type="button"
+                            disabled={isGenerating || retryState.activeIndex >= retryState.branches.length - 1}
+                            onClick={() => switchOnlineRetryBranch(retryState.activeIndex + 1)}
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                            aria-label="下一轮"
+                            title="下一轮"
+                        >
+                            <ChevronRight size={16} strokeWidth={2} />
+                        </button>
+                        <div className="w-[1px] h-4 bg-[var(--c-border,rgba(128,128,128,0.22))] mx-0.5" />
+                        <button
+                            type="button"
+                            disabled={isGenerating}
+                            onClick={confirmOnlineRetryBranch}
+                            className="h-[26px] px-2.5 rounded-full ts-12 font-medium flex items-center gap-1 bg-[var(--c-accent,#111)] text-white disabled:opacity-40 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                            title="确认选用当前轮次"
+                        >
+                            <Check size={13} strokeWidth={2.4} />
+                            <span>完成</span>
+                        </button>
+                    </div>
+                )}
                 {/* Scroll anchor: browser keeps this in view when content above changes height */}
                 <div style={{ overflowAnchor: 'auto', height: 1 }} />
             </div>
@@ -6310,6 +6619,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onClose={() => {
                             setShowSettings(false);
                             // Reload messages in case history was cleared
+                            const currentMsgs = loadChatMessages(session.id);
+                            if (currentMsgs.length === 0 && retryState) {
+                                updateOnlineRetryState(null);
+                            }
                             syncMessagesFromStorage();
                         }}
                         onJumpToMessage={(messageId) => {
@@ -6319,6 +6632,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onToolHistoryCleared={syncMessagesFromStorage}
                         offlineHistoryBusy={isOfflineGenerating}
                         onOfflineHistoryCleared={() => {
+                            updateOfflineRetryState(null);
                             setOfflineTurns([]);
                             setOfflineVisibleCount(OFFLINE_INITIAL_LOAD);
                             setPendingOfflineUserText("");
