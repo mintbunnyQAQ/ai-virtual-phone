@@ -40,6 +40,7 @@ interface MessageBubbleProps {
     onSystemMessage?: (text: string) => void;
     groupSize?: number;
     onShowDetail?: (msg: ChatMessage) => void;
+    onQuote?: (msg: ChatMessage) => void;
     characterId?: string;
     onMusicPlay?: (title: string, artist?: string) => void;
     onActionSelect?: (text: string) => void;
@@ -88,8 +89,53 @@ function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
-    switch (msg.mediaType) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, onQuote, characterId, onMusicPlay, onActionSelect, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
+    const startX = useRef(0);
+    const startY = useRef(0);
+    const isSwiping = useRef(false);
+    const bubbleRef = useRef<HTMLDivElement>(null);
+
+    const handleTouchStart = (e: React.TouchEvent) => {
+        if (!onQuote) return;
+        startX.current = e.touches[0].clientX;
+        startY.current = e.touches[0].clientY;
+        isSwiping.current = false;
+        if (bubbleRef.current) {
+            bubbleRef.current.style.transition = "none";
+        }
+    };
+
+    const handleTouchMove = (e: React.TouchEvent) => {
+        if (!onQuote || !bubbleRef.current) return;
+        const dx = startX.current - e.touches[0].clientX;
+        const dy = Math.abs(e.touches[0].clientY - startY.current);
+        if (!isSwiping.current) {
+            if (dy > 10 && dy > Math.abs(dx)) return;
+            if (dx > 8) isSwiping.current = true;
+        }
+        if (isSwiping.current) {
+            const offset = Math.max(0, Math.min(dx, 72));
+            const damped = offset > 50 ? 50 + (offset - 50) * 0.4 : offset;
+            bubbleRef.current.style.transform = `translateX(-${damped}px)`;
+        }
+    };
+
+    const handleTouchEnd = (e: React.TouchEvent) => {
+        if (!onQuote) return;
+        const endX = e.changedTouches[0].clientX;
+        const diff = startX.current - endX;
+        if (bubbleRef.current) {
+            bubbleRef.current.style.transition = "transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)";
+            bubbleRef.current.style.transform = "translateX(0px)";
+        }
+        if (isSwiping.current && diff > 50) {
+            onQuote(msg);
+        }
+        isSwiping.current = false;
+    };
+
+    const bubbleContent = (() => {
+        switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
         case "transfer":
@@ -135,9 +181,24 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
                 </>
             );
         }
-    }
+        }
+    })();
+
+    return (
+        <div
+            ref={bubbleRef}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
+            className="w-full"
+        >
+            {bubbleContent}
+        </div>
+    );
 }, (prev, next) => {
     // Skip function props (onUpdate, onSystemMessage, onShowDetail) — they're inline and always new
+    if (prev.onQuote !== next.onQuote) return false;
     if (prev.msg !== next.msg) {
         if (prev.msg.id !== next.msg.id) return false;
         if (prev.msg.content !== next.msg.content) return false;
