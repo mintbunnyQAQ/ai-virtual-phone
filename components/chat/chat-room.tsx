@@ -917,8 +917,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 ref={textareaRef}
                 rows={1}
                 value={inputText}
-                onPointerDown={tripleTapHandlers.onPointerDown}
-                onPointerUp={tripleTapHandlers.onPointerUp}
+                onClick={tripleTapHandlers.onClick}
                 onChange={e => {
                     setInputText(e.target.value);
                     setSuggestClosed(false);
@@ -1164,8 +1163,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
                 ref={textareaRef}
                 rows={1}
                 value={inputText}
-                onPointerDown={tripleTapHandlers.onPointerDown}
-                onPointerUp={tripleTapHandlers.onPointerUp}
+                onClick={tripleTapHandlers.onClick}
                 onChange={e => {
                     inputTextRef.current = e.target.value;
                     setInputText(e.target.value);
