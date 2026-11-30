@@ -600,40 +600,36 @@ function normalizeCustomPanelHeight(value: unknown): string | undefined {
 }
 
 function useInputTripleTap(disabled: boolean, onTripleTap: () => void) {
-    const tapStateRef = useRef({ count: 0, lastTime: 0, downX: 0, downY: 0 });
+    const tapCountRef = useRef(0);
+    const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastTriggerRef = useRef(0);
 
-    const onPointerDown = useCallback((e: React.PointerEvent<HTMLTextAreaElement>) => {
-        if (e.pointerType === "mouse" && e.button !== 0) return;
-        tapStateRef.current.downX = e.clientX;
-        tapStateRef.current.downY = e.clientY;
+    useEffect(() => {
+        return () => {
+            if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+        };
     }, []);
 
-    const onPointerUp = useCallback((e: React.PointerEvent<HTMLTextAreaElement>) => {
+    const onClick = useCallback((e: React.MouseEvent<HTMLTextAreaElement>) => {
         if (disabled) return;
-        if (e.pointerType === "mouse" && e.button !== 0) return;
-        const state = tapStateRef.current;
-        if (Math.hypot(e.clientX - state.downX, e.clientY - state.downY) > 12) {
-            state.count = 0;
-            return;
-        }
-        // 避开右下角原生 resize 手柄区域
-        const rect = e.currentTarget.getBoundingClientRect();
-        if (rect.right - e.clientX < 24 && rect.bottom - e.clientY < 18) {
-            state.count = 0;
-            return;
-        }
         const now = Date.now();
-        state.count = now - state.lastTime <= 400 ? state.count + 1 : 1;
-        state.lastTime = now;
-        if (state.count >= 3) {
-            state.count = 0;
-            state.lastTime = 0;
-            e.currentTarget.blur();
+        if (now - lastTriggerRef.current < 350) return;
+
+        // 桌面浏览器原生 e.detail >= 3 时直接触发，同时用 450ms 时间窗兜底移动端与触屏连点
+        tapCountRef.current += 1;
+        if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+        if (e.detail >= 3 || tapCountRef.current >= 3) {
+            tapCountRef.current = 0;
+            lastTriggerRef.current = now;
             onTripleTap();
+            return;
         }
+        tapTimerRef.current = setTimeout(() => {
+            tapCountRef.current = 0;
+        }, 450);
     }, [disabled, onTripleTap]);
 
-    return { onPointerDown, onPointerUp };
+    return { onClick };
 }
 
 function ExpandedInputEditorModal({
@@ -654,9 +650,11 @@ function ExpandedInputEditorModal({
     onClose: () => void;
 }) {
     const editorRef = useRef<HTMLTextAreaElement | null>(null);
+    const openedAtRef = useRef(0);
 
     useEffect(() => {
         if (!open) return;
+        openedAtRef.current = Date.now();
         const raf = requestAnimationFrame(() => {
             const el = editorRef.current;
             if (!el) return;
@@ -671,7 +669,15 @@ function ExpandedInputEditorModal({
     const portalTarget = anchorEl?.closest(".chat-room-wrapper") || document.body;
 
     return createPortal(
-        <div className="chat-html-overlay" onClick={onClose}>
+        <div
+            className="chat-html-overlay"
+            onClick={(e) => {
+                // 防止第 3 次点击的合成 click 事件穿透到刚挂载的遮罩层导致秒关
+                if (e.target !== e.currentTarget) return;
+                if (Date.now() - openedAtRef.current < 250) return;
+                onClose();
+            }}
+        >
             <div
                 className="g-card w-[min(84vw,420px)] max-h-[78vh] p-4 flex flex-col gap-3"
                 onClick={(e) => e.stopPropagation()}
@@ -1053,6 +1059,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 anchorEl={textareaRef.current}
                 onChange={(val) => {
                     setInputText(val);
+                    saveChatInputDraft(sessionId, "online", val);
                     setSuggestClosed(false);
                     requestAnimationFrame(() => {
                         const ta = textareaRef.current;
