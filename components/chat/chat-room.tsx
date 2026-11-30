@@ -599,6 +599,121 @@ function normalizeCustomPanelHeight(value: unknown): string | undefined {
     return undefined;
 }
 
+function useInputTripleTap(disabled: boolean, onTripleTap: () => void) {
+    const tapStateRef = useRef({ count: 0, lastTime: 0, downX: 0, downY: 0 });
+
+    const onPointerDown = useCallback((e: React.PointerEvent<HTMLTextAreaElement>) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        tapStateRef.current.downX = e.clientX;
+        tapStateRef.current.downY = e.clientY;
+    }, []);
+
+    const onPointerUp = useCallback((e: React.PointerEvent<HTMLTextAreaElement>) => {
+        if (disabled) return;
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        const state = tapStateRef.current;
+        if (Math.hypot(e.clientX - state.downX, e.clientY - state.downY) > 12) {
+            state.count = 0;
+            return;
+        }
+        // 避开右下角原生 resize 手柄区域
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (rect.right - e.clientX < 24 && rect.bottom - e.clientY < 18) {
+            state.count = 0;
+            return;
+        }
+        const now = Date.now();
+        state.count = now - state.lastTime <= 400 ? state.count + 1 : 1;
+        state.lastTime = now;
+        if (state.count >= 3) {
+            state.count = 0;
+            state.lastTime = 0;
+            e.currentTarget.blur();
+            onTripleTap();
+        }
+    }, [disabled, onTripleTap]);
+
+    return { onPointerDown, onPointerUp };
+}
+
+function ExpandedInputEditorModal({
+    open,
+    title,
+    value,
+    placeholder,
+    anchorEl,
+    onChange,
+    onClose,
+}: {
+    open: boolean;
+    title: string;
+    value: string;
+    placeholder?: string;
+    anchorEl: HTMLElement | null;
+    onChange: (next: string) => void;
+    onClose: () => void;
+}) {
+    const editorRef = useRef<HTMLTextAreaElement | null>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        const raf = requestAnimationFrame(() => {
+            const el = editorRef.current;
+            if (!el) return;
+            el.focus();
+            const len = el.value.length;
+            el.setSelectionRange(len, len);
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [open]);
+
+    if (!open || typeof document === "undefined") return null;
+    const portalTarget = anchorEl?.closest(".chat-room-wrapper") || document.body;
+
+    return createPortal(
+        <div className="chat-html-overlay" onClick={onClose}>
+            <div
+                className="g-card w-[min(84vw,420px)] max-h-[78vh] p-4 flex flex-col gap-3"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-col gap-1">
+                        <span className="menu-label">{title}</span>
+                        <span className="menu-desc !mt-0">{value.length} 字 · 内容实时同步至输入框</span>
+                    </div>
+                    <button
+                        onClick={onClose}
+                        className="ui-bare-btn text-[var(--c-icon)] ts-18 leading-none"
+                        type="button"
+                        aria-label="关闭"
+                    >✕</button>
+                </div>
+                <textarea
+                    ref={editorRef}
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                            e.stopPropagation();
+                            onClose();
+                        }
+                    }}
+                    placeholder={placeholder || "在这里输入或编辑长文内容…"}
+                    className="w-full min-h-[220px] max-h-[52vh] resize-none rounded-2xl border border-[var(--c-border)] bg-[var(--c-input)] px-4 py-3 ts-14 text-[var(--c-text)] outline-none"
+                />
+                <div className="flex justify-end gap-2">
+                    <button
+                        onClick={onClose}
+                        className="ui-btn ui-btn-primary"
+                        type="button"
+                    >完成</button>
+                </div>
+            </div>
+        </div>,
+        portalTarget,
+    );
+}
+
 const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     characterName: string;
     characterId: string;
@@ -677,6 +792,15 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     }, [muteUntilMs]);
     const muteRemainingMs = muteUntilMs > muteNowTick ? muteUntilMs - muteNowTick : 0;
     const inputLocked = isSpectator || muteRemainingMs > 0;
+    const [isExpandedEditorOpen, setIsExpandedEditorOpen] = useState(false);
+    useEffect(() => {
+        if (inputLocked) setIsExpandedEditorOpen(false);
+    }, [inputLocked]);
+    useEffect(() => {
+        setIsExpandedEditorOpen(false);
+    }, [sessionId]);
+    const openExpandedEditor = useCallback(() => setIsExpandedEditorOpen(true), []);
+    const tripleTapHandlers = useInputTripleTap(inputLocked, openExpandedEditor);
 
     const resetTextareaHeight = () => {
         if (textareaRef.current) textareaRef.current.style.height = "auto";
@@ -787,6 +911,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 ref={textareaRef}
                 rows={1}
                 value={inputText}
+                onPointerDown={tripleTapHandlers.onPointerDown}
+                onPointerUp={tripleTapHandlers.onPointerUp}
                 onChange={e => {
                     setInputText(e.target.value);
                     setSuggestClosed(false);
@@ -919,6 +1045,24 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     characterIds={stickerCharacterIds}
                 />
             )}
+            <ExpandedInputEditorModal
+                open={isExpandedEditorOpen}
+                title={theaterMode ? "番外指令编辑" : "输入编辑"}
+                value={inputText}
+                placeholder={theaterMode ? "写下番外指令..." : undefined}
+                anchorEl={textareaRef.current}
+                onChange={(val) => {
+                    setInputText(val);
+                    setSuggestClosed(false);
+                    requestAnimationFrame(() => {
+                        const ta = textareaRef.current;
+                        if (!ta) return;
+                        ta.style.height = "auto";
+                        ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+                    });
+                }}
+                onClose={() => setIsExpandedEditorOpen(false)}
+            />
         </div>
     );
 }));
@@ -947,6 +1091,12 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     const [inputText, setInputText] = useState("");
     const inputTextRef = useRef("");
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const [isExpandedEditorOpen, setIsExpandedEditorOpen] = useState(false);
+    useEffect(() => {
+        if (isSpectator) setIsExpandedEditorOpen(false);
+    }, [isSpectator]);
+    const openExpandedEditor = useCallback(() => setIsExpandedEditorOpen(true), []);
+    const tripleTapHandlers = useInputTripleTap(isSpectator, openExpandedEditor);
 
     const resetTextareaHeight = () => {
         if (textareaRef.current) textareaRef.current.style.height = "auto";
@@ -1007,6 +1157,8 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
                 ref={textareaRef}
                 rows={1}
                 value={inputText}
+                onPointerDown={tripleTapHandlers.onPointerDown}
+                onPointerUp={tripleTapHandlers.onPointerUp}
                 onChange={e => {
                     inputTextRef.current = e.target.value;
                     setInputText(e.target.value);
@@ -1078,6 +1230,14 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
             {showEmojiPanel && (
                 <EmojiPanel onSelect={(emoji) => appendText(emoji, { focus: false })} />
             )}
+            <ExpandedInputEditorModal
+                open={isExpandedEditorOpen}
+                title="线下输入编辑"
+                value={inputText}
+                anchorEl={textareaRef.current}
+                onChange={setTextAndResize}
+                onClose={() => setIsExpandedEditorOpen(false)}
+            />
         </div>
     );
 }));
