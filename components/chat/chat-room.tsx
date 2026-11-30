@@ -5858,18 +5858,25 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             </div>
                         )}
                         {offlineRetryState && offlineRetryState.branches.length > 0 && (
-                            <div className="flex items-center justify-center gap-1.5 py-2 px-3 mx-auto my-2 rounded-full bg-[var(--c-card-bg,rgba(0,0,0,0.05))] border border-[var(--c-border,rgba(128,128,128,0.18))] shadow-sm max-w-[92%] flex-wrap select-none" data-ui="offline-retry-bar">
+                            <div
+                                className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 mx-auto my-2 rounded-full backdrop-blur-md border border-[var(--c-border,rgba(128,128,128,0.16))] shadow-sm max-w-[92%] flex-nowrap select-none"
+                                style={{ backgroundColor: "color-mix(in srgb, var(--c-card-bg, #ffffff) 62%, transparent)" }}
+                                data-ui="offline-retry-bar"
+                            >
                                 <button
                                     type="button"
                                     disabled={isOfflineGenerating || offlineRetryState.activeIndex <= 0}
                                     onClick={() => switchOfflineRetryBranch(offlineRetryState.activeIndex - 1)}
-                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                    className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
                                     aria-label="上一轮"
                                     title="上一轮"
                                 >
                                     <ChevronLeft size={16} strokeWidth={2} />
                                 </button>
-                                <div className="flex items-center gap-1 px-1">
+                                <div
+                                    className="flex items-center gap-1 px-0.5 overflow-x-auto flex-nowrap max-w-[120px] [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                                    style={{ WebkitOverflowScrolling: "touch" }}
+                                >
                                     {offlineRetryState.branches.map((_, idx) => {
                                         const isCurrent = !isOfflineGenerating && idx === offlineRetryState.activeIndex;
                                         return (
@@ -5877,8 +5884,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 key={`offline-retry-branch-${idx}`}
                                                 type="button"
                                                 disabled={isOfflineGenerating}
+                                                ref={(el) => {
+                                                    if (isCurrent && el) {
+                                                        el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+                                                    }
+                                                }}
                                                 onClick={() => switchOfflineRetryBranch(idx)}
-                                                className={`min-w-[26px] h-[26px] px-1.5 rounded-full ts-12 font-medium flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                                className={`min-w-[26px] h-[26px] px-1.5 shrink-0 rounded-full ts-12 font-medium flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
                                                     isCurrent
                                                         ? "bg-[var(--c-accent,#111)] text-white shadow-xs"
                                                         : "text-[var(--c-text-sub,#666)] hover:bg-[var(--c-input)]"
@@ -5889,7 +5901,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         );
                                     })}
                                     {isOfflineGenerating && (
-                                        <span className="min-w-[26px] h-[26px] px-2 rounded-full ts-12 font-medium flex items-center justify-center bg-[var(--c-input)] text-[var(--c-text-sub)] animate-pulse">
+                                        <span
+                                            ref={(el) => {
+                                                if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+                                            }}
+                                            className="min-w-[26px] h-[26px] px-2 shrink-0 rounded-full ts-12 font-medium flex items-center justify-center bg-[var(--c-input)] text-[var(--c-text-sub)] animate-pulse"
+                                        >
                                             {offlineRetryState.branches.length + 1}…
                                         </span>
                                     )}
@@ -5898,18 +5915,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     type="button"
                                     disabled={isOfflineGenerating || offlineRetryState.activeIndex >= offlineRetryState.branches.length - 1}
                                     onClick={() => switchOfflineRetryBranch(offlineRetryState.activeIndex + 1)}
-                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                    className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
                                     aria-label="下一轮"
                                     title="下一轮"
                                 >
                                     <ChevronRight size={16} strokeWidth={2} />
                                 </button>
-                                <div className="w-[1px] h-4 bg-[var(--c-border,rgba(128,128,128,0.22))] mx-0.5" />
+                                <div className="w-[1px] h-4 shrink-0 bg-[var(--c-border,rgba(128,128,128,0.22))] mx-0.5" />
                                 <button
                                     type="button"
                                     disabled={isOfflineGenerating}
                                     onClick={confirmOfflineRetryBranch}
-                                    className="h-[26px] px-2.5 rounded-full ts-12 font-medium flex items-center gap-1 bg-[var(--c-accent,#111)] text-white disabled:opacity-40 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                                    className="h-[26px] px-2.5 shrink-0 rounded-full ts-12 font-medium flex items-center gap-1 bg-[var(--c-accent,#111)] text-white disabled:opacity-40 transition-opacity cursor-pointer disabled:cursor-not-allowed"
                                     title="确认选用当前轮次"
                                 >
                                     <Check size={13} strokeWidth={2.4} />
@@ -6450,18 +6467,25 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     </div>
                 )}
                 {!offlineMode && retryState && retryState.branches.length > 0 && (
-                    <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 mx-auto my-1 rounded-full bg-[var(--c-card-bg,rgba(255,255,255,0.86))] backdrop-blur-md border border-[var(--c-border,rgba(128,128,128,0.18))] shadow-sm max-w-[92%] flex-wrap select-none" data-ui="online-retry-bar">
+                    <div
+                        className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 mx-auto my-1 rounded-full backdrop-blur-md border border-[var(--c-border,rgba(128,128,128,0.16))] shadow-sm max-w-[92%] flex-nowrap select-none"
+                        style={{ backgroundColor: "color-mix(in srgb, var(--c-card-bg, #ffffff) 62%, transparent)" }}
+                        data-ui="online-retry-bar"
+                    >
                         <button
                             type="button"
                             disabled={isGenerating || retryState.activeIndex <= 0}
                             onClick={() => switchOnlineRetryBranch(retryState.activeIndex - 1)}
-                            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                            className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
                             aria-label="上一轮"
                             title="上一轮"
                         >
                             <ChevronLeft size={16} strokeWidth={2} />
                         </button>
-                        <div className="flex items-center gap-1 px-1">
+                        <div
+                            className="flex items-center gap-1 px-0.5 overflow-x-auto flex-nowrap max-w-[120px] [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                            style={{ WebkitOverflowScrolling: "touch" }}
+                        >
                             {retryState.branches.map((_, idx) => {
                                 const isCurrent = !isGenerating && idx === retryState.activeIndex;
                                 return (
@@ -6469,8 +6493,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         key={`online-retry-branch-${idx}`}
                                         type="button"
                                         disabled={isGenerating}
+                                        ref={(el) => {
+                                            if (isCurrent && el) {
+                                                el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+                                            }
+                                        }}
                                         onClick={() => switchOnlineRetryBranch(idx)}
-                                        className={`min-w-[26px] h-[26px] px-1.5 rounded-full ts-12 font-medium flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                        className={`min-w-[26px] h-[26px] px-1.5 shrink-0 rounded-full ts-12 font-medium flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
                                             isCurrent
                                                 ? "bg-[var(--c-accent,#111)] text-white shadow-xs"
                                                 : "text-[var(--c-text-sub,#666)] hover:bg-[var(--c-input)]"
@@ -6481,7 +6510,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 );
                             })}
                             {isGenerating && (
-                                <span className="min-w-[26px] h-[26px] px-2 rounded-full ts-12 font-medium flex items-center justify-center bg-[var(--c-input)] text-[var(--c-text-sub)] animate-pulse">
+                                <span
+                                    ref={(el) => {
+                                        if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+                                    }}
+                                    className="min-w-[26px] h-[26px] px-2 shrink-0 rounded-full ts-12 font-medium flex items-center justify-center bg-[var(--c-input)] text-[var(--c-text-sub)] animate-pulse"
+                                >
                                     {retryState.branches.length + 1}…
                                 </span>
                             )}
@@ -6490,18 +6524,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             type="button"
                             disabled={isGenerating || retryState.activeIndex >= retryState.branches.length - 1}
                             onClick={() => switchOnlineRetryBranch(retryState.activeIndex + 1)}
-                            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                            className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-[var(--c-text)] disabled:opacity-35 hover:bg-[var(--c-input)] transition-colors cursor-pointer disabled:cursor-not-allowed"
                             aria-label="下一轮"
                             title="下一轮"
                         >
                             <ChevronRight size={16} strokeWidth={2} />
                         </button>
-                        <div className="w-[1px] h-4 bg-[var(--c-border,rgba(128,128,128,0.22))] mx-0.5" />
+                        <div className="w-[1px] h-4 shrink-0 bg-[var(--c-border,rgba(128,128,128,0.22))] mx-0.5" />
                         <button
                             type="button"
                             disabled={isGenerating}
                             onClick={confirmOnlineRetryBranch}
-                            className="h-[26px] px-2.5 rounded-full ts-12 font-medium flex items-center gap-1 bg-[var(--c-accent,#111)] text-white disabled:opacity-40 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                            className="h-[26px] px-2.5 shrink-0 rounded-full ts-12 font-medium flex items-center gap-1 bg-[var(--c-accent,#111)] text-white disabled:opacity-40 transition-opacity cursor-pointer disabled:cursor-not-allowed"
                             title="确认选用当前轮次"
                         >
                             <Check size={13} strokeWidth={2.4} />
