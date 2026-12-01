@@ -364,16 +364,21 @@ export function ApiSettings() {
                                             <label className="menu-desc ml-1">默认模型 (Default Model)</label>
                                             <div className="flex gap-2">
                                                 {fetchedModels[config.id] && fetchedModels[config.id].length > 0 ? (
-                                                    <select
-                                                        value={config.defaultModel}
-                                                        onChange={(e) => updateConfig(config.id, { defaultModel: e.target.value })}
-                                                        className="ui-select flex-1"
-                                                    >
-                                                        <option value="">请选择模型...</option>
-                                                        {fetchedModels[config.id].map(m => (
-                                                            <option key={m} value={m}>{m}</option>
-                                                        ))}
-                                                    </select>
+                                                    <>
+                                                        <input
+                                                            type="text"
+                                                            list={`models-${config.id}`}
+                                                            value={config.defaultModel}
+                                                            onChange={(e) => updateConfig(config.id, { defaultModel: e.target.value })}
+                                                            placeholder="搜索并选择，或直接输入..."
+                                                            className="ui-input flex-1"
+                                                        />
+                                                        <datalist id={`models-${config.id}`}>
+                                                            {fetchedModels[config.id].map(m => (
+                                                                <option key={m} value={m} />
+                                                            ))}
+                                                        </datalist>
+                                                    </>
                                                 ) : (
                                                     <input
                                                         type="text"
