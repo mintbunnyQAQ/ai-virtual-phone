@@ -45,6 +45,10 @@ export function ApiSettings() {
     const [isTesting, setIsTesting] = useState<Record<string, boolean>>({});
     const [testResult, setTestResult] = useState<Record<string, { success: boolean; message: string }>>({});
 
+    // Model Dropdown states
+    const [isModelListOpen, setIsModelListOpen] = useState(false);
+    const [modelSearchKeyword, setModelSearchKeyword] = useState("");
+
     // Load from localStorage on mount
     useEffect(() => {
         const loaded = loadApiConfigs();
@@ -153,6 +157,8 @@ export function ApiSettings() {
             }
             setFetchedModels(prev => ({ ...prev, [config.id]: modelNames }));
             setTestResult(prev => ({ ...prev, [config.id]: { success: true, message: `成功获取 ${modelNames.length} 个模型` } }));
+            setIsModelListOpen(true);
+            setModelSearchKeyword("");
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
             setTestResult(prev => ({ ...prev, [config.id]: { success: false, message: `拉取失败: ${msg}` } }));
@@ -363,26 +369,67 @@ export function ApiSettings() {
                                         <div className="flex flex-col gap-1">
                                             <label className="menu-desc ml-1">默认模型 (Default Model)</label>
                                             <div className="flex gap-2">
-                                                {fetchedModels[config.id] && fetchedModels[config.id].length > 0 ? (
-                                                    <select
-                                                        value={config.defaultModel}
-                                                        onChange={(e) => updateConfig(config.id, { defaultModel: e.target.value })}
-                                                        className="ui-select flex-1"
-                                                    >
-                                                        <option value="">请选择模型...</option>
-                                                        {fetchedModels[config.id].map(m => (
-                                                            <option key={m} value={m}>{m}</option>
-                                                        ))}
-                                                    </select>
-                                                ) : (
-                                                    <input
+                                                <div className="relative flex-1">
+                                                    <Input
                                                         type="text"
                                                         value={config.defaultModel}
                                                         onChange={(e) => updateConfig(config.id, { defaultModel: e.target.value })}
+                                                        onFocus={() => {
+                                                            if (fetchedModels[config.id] && fetchedModels[config.id].length > 0) {
+                                                                setIsModelListOpen(true);
+                                                            }
+                                                        }}
+                                                        onClick={() => {
+                                                            if (fetchedModels[config.id] && fetchedModels[config.id].length > 0) {
+                                                                setIsModelListOpen(true);
+                                                            }
+                                                        }}
                                                         placeholder="gpt-4o, claude-3-opus..."
-                                                        className="ui-input flex-1"
                                                     />
-                                                )}
+                                                    
+                                                    {isModelListOpen && fetchedModels[config.id] && fetchedModels[config.id].length > 0 && (
+                                                        <>
+                                                            <div 
+                                                                className="fixed inset-0 z-40" 
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setIsModelListOpen(false);
+                                                                }} 
+                                                            />
+                                                            <div className="absolute z-50 w-full mt-1 bg-white dark:bg-[#1a1a1a] border border-[var(--c-border)] rounded-lg shadow-lg overflow-hidden flex flex-col">
+                                                                <div className="p-2 border-b border-[var(--c-border)] bg-gray-50 dark:bg-[#111] sticky top-0">
+                                                                    <input
+                                                                        type="text"
+                                                                        placeholder="搜索筛选模型..."
+                                                                        value={modelSearchKeyword}
+                                                                        onChange={(e) => setModelSearchKeyword(e.target.value)}
+                                                                        className="w-full px-3 py-1.5 text-sm bg-transparent border border-[var(--c-border)] rounded-md focus:outline-none focus:border-black dark:focus:border-white transition-colors text-[var(--c-text)]"
+                                                                    />
+                                                                </div>
+                                                                <ul className="max-h-[14rem] overflow-y-auto p-1 custom-scrollbar">
+                                                                    {fetchedModels[config.id]
+                                                                        .filter(m => m.toLowerCase().includes(modelSearchKeyword.toLowerCase()))
+                                                                        .map(m => (
+                                                                            <li
+                                                                                key={m}
+                                                                                onClick={() => {
+                                                                                    updateConfig(config.id, { defaultModel: m });
+                                                                                    setIsModelListOpen(false);
+                                                                                    setModelSearchKeyword("");
+                                                                                }}
+                                                                                className="px-3 py-2 text-sm rounded-md cursor-pointer hover:bg-[var(--c-bg-sub)] transition-colors flex items-center text-[var(--c-text)]"
+                                                                            >
+                                                                                {m}
+                                                                            </li>
+                                                                        ))}
+                                                                    {fetchedModels[config.id].filter(m => m.toLowerCase().includes(modelSearchKeyword.toLowerCase())).length === 0 && (
+                                                                        <li className="px-3 py-4 text-sm text-center text-[var(--c-text-muted)]">无匹配模型</li>
+                                                                    )}
+                                                                </ul>
+                                                            </div>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </div>
                                         </div>
 
