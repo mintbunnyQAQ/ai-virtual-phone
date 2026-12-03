@@ -174,6 +174,7 @@ export function ImageGenerationSettings() {
         const activePreset = presets.find(p => p.id === nai?.activePresetId) || presets[0];
         return {
             apiKey: nai?.apiKey || "",
+            baseUrl: nai?.baseUrl || "",
             activePresetId: activePreset.id,
             presets,
             activePreset,
@@ -185,6 +186,7 @@ export function ImageGenerationSettings() {
             ...settings,
             novelai: {
                 apiKey: naiSettings.apiKey,
+                baseUrl: naiSettings.baseUrl,
                 activePresetId: naiSettings.activePresetId,
                 presets: naiSettings.presets,
                 ...patch,
@@ -269,7 +271,7 @@ export function ImageGenerationSettings() {
         }
         setIsFetchingNaiModels(true);
         try {
-            const fetched = await fetchNovelAiModels(naiSettings.apiKey);
+            const fetched = await fetchNovelAiModels(naiSettings.apiKey, naiSettings.baseUrl);
             setNaiModels(fetched);
             setNaiTokenStatus({
                 success: true,
@@ -376,6 +378,15 @@ export function ImageGenerationSettings() {
                 {settings.provider === "novelai" ? (
                     /* --- NovelAI 配置面板 --- */
                     <>
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">Base URL (自定义接口地址)</label>
+                            <Input
+                                type="url"
+                                value={naiSettings.baseUrl}
+                                onChange={(event) => updateNovelAi({ baseUrl: event.target.value })}
+                                placeholder="留空使用官方默认 (https://image.novelai.net)"
+                            />
+                        </div>
                         <div className="flex flex-col gap-1">
                             <label className="menu-desc ml-1">NovelAI API Token</label>
                             <Input

@@ -208,7 +208,8 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
 
     const { width, height } = getNovelAiResolution(input.size);
 
-    const url = "https://image.novelai.net/ai/generate-image";
+    const defaultUrl = "https://image.novelai.net/ai/generate-image";
+    const url = input.baseUrl?.trim() ? `${input.baseUrl.trim().replace(/\/+$/, "").replace(/\/ai\/generate-image$/, "")}/ai/generate-image` : defaultUrl;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
