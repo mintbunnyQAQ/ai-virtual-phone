@@ -379,14 +379,32 @@ export function ImageGenerationSettings() {
                     /* --- NovelAI 配置面板 --- */
                     <>
                         <div className="flex flex-col gap-1">
-                            <label className="menu-desc ml-1">Base URL (自定义接口地址)</label>
-                            <Input
-                                type="url"
-                                value={naiSettings.baseUrl}
-                                onChange={(event) => updateNovelAi({ baseUrl: event.target.value })}
-                                placeholder="留空使用官方默认 (https://image.novelai.net)"
-                            />
+                            <label className="menu-desc ml-1">接口渠道</label>
+                            <Select
+                                value={naiSettings.baseUrl ? "custom" : "official"}
+                                onChange={(event) => {
+                                    if (event.target.value === "official") {
+                                        updateNovelAi({ baseUrl: "" });
+                                    } else {
+                                        updateNovelAi({ baseUrl: "https://" });
+                                    }
+                                }}
+                            >
+                                <option value="official">NovelAI 官方接口</option>
+                                <option value="custom">自定义渠道 (公益站/中转)</option>
+                            </Select>
                         </div>
+                        {naiSettings.baseUrl ? (
+                            <div className="flex flex-col gap-1">
+                                <label className="menu-desc ml-1">自定义接口地址 (Base URL)</label>
+                                <Input
+                                    type="url"
+                                    value={naiSettings.baseUrl}
+                                    onChange={(event) => updateNovelAi({ baseUrl: event.target.value })}
+                                    placeholder="https://api.example.com"
+                                />
+                            </div>
+                        ) : null}
                         <div className="flex flex-col gap-1">
                             <label className="menu-desc ml-1">NovelAI API Token</label>
                             <Input

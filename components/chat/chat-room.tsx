@@ -1331,6 +1331,20 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [userIdentity, setUserIdentity] = useState<UserIdentity | null>(null);
     const [enterToSendEnabled, setEnterToSendEnabled] = useState(() => loadChatAppSettings().enterToSendEnabled === true);
 
+    // 长文解析悬浮面板状态
+    const [parsePanelOpen, setParsePanelOpen] = useState(false);
+    const [parsePanelMinimized, setParsePanelMinimized] = useState(false);
+    const [parsePanelText, setParsePanelText] = useState("");
+
+    const handleOpenParsePanel = (text: string) => {
+        setParsePanelText(text);
+        setParsePanelOpen(true);
+        setParsePanelMinimized(false);
+        setActiveMessageId(null);
+        setActiveOfflineTarget(null);
+        setContextMenuAnchor(null);
+    };
+
     // Rich media input modals
     const [richModal, setRichModal] = useState<RichModalKind | null>(null);
     const [transferTarget, setTransferTarget] = useState<Character | null>(null);
@@ -5244,6 +5258,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <div className="flex">
                     <button onClick={() => handleOfflineDeleteTurn(turn.id)} className="ctx-menu-btn ctx-menu-btn-danger">删除</button>
                     <button onClick={() => handleOfflineDeleteTurnsFrom(turn.id)} className="ctx-menu-btn ctx-menu-btn-danger">删除以下</button>
+                    <button onClick={() => handleOpenParsePanel(getOfflineCopyText(turn, role))} className="ctx-menu-btn font-medium" style={{ color: "var(--c-accent)" }}>解析</button>
                 </div>
                 <div data-menu-triangle className="ctx-menu-triangle absolute -top-[6px] w-0 h-0" />
             </div>
@@ -5305,6 +5320,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     )}
                     <button onClick={() => handleDeleteMessage(storedMessageId)} className="ctx-menu-btn ctx-menu-btn-danger">删除</button>
                     <button onClick={() => handleDeleteMessagesFrom(storedMessageId)} className="ctx-menu-btn ctx-menu-btn-danger">删除以下</button>
+                    {(offlineMode || theaterMode) && (
+                        <button onClick={() => handleOpenParsePanel(m.content)} className="ctx-menu-btn font-medium" style={{ color: "var(--c-accent)" }}>解析</button>
+                    )}
                 </div>
                 {(() => {
                     // 聊天插件注册的消息操作菜单项
@@ -7293,6 +7311,50 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 />
             )}
 
+            {parsePanelOpen && (
+                parsePanelMinimized ? (
+                    <div 
+                        className="fixed right-4 top-1/3 z-50 w-12 h-12 rounded-full bg-[var(--c-card)] border border-[var(--c-border)] shadow-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+                        onClick={() => setParsePanelMinimized(false)}
+                        title="展开生图解析面板"
+                    >
+                        <span className="ts-20">✨</span>
+                    </div>
+                ) : (
+                    <div className="fixed right-4 top-20 z-50 w-[320px] rounded-2xl bg-[var(--c-card)]/95 backdrop-blur shadow-2xl border border-[var(--c-border)] flex flex-col overflow-hidden transition-all shadow-[0_8px_32px_rgba(0,0,0,0.12)]">
+                        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--c-border)] bg-[var(--c-input)]/30">
+                            <div className="flex items-center gap-2">
+                                <span className="ts-16">✨</span>
+                                <span className="ts-14 font-bold text-[var(--c-text-title)]">长文生图解析</span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                                <button onClick={() => setParsePanelMinimized(true)} className="ui-bare-btn p-1.5 text-[var(--c-icon)] hover:bg-[var(--c-input)] rounded-lg transition-colors" title="最小化">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="4" y1="12" x2="20" y2="12" /></svg>
+                                </button>
+                                <button onClick={() => setParsePanelOpen(false)} className="ui-bare-btn p-1.5 text-[var(--c-icon)] hover:bg-[var(--c-input)] rounded-lg transition-colors" title="关闭">
+                                    <X size={16} strokeWidth={2.5} />
+                                </button>
+                            </div>
+                        </div>
+                        <div className="p-4 flex flex-col gap-4 max-h-[60vh] overflow-y-auto hide-scrollbar">
+                            <div className="flex flex-col gap-2">
+                                <span className="ts-12 text-[var(--c-icon)]">待解析文本 ({parsePanelText.length} 字)</span>
+                                <div className="p-3 bg-[var(--c-input)] rounded-xl ts-12 text-[var(--c-text)] line-clamp-3 leading-relaxed break-words whitespace-pre-wrap">
+                                    {parsePanelText}
+                                </div>
+                            </div>
+                            <div className="flex flex-col gap-4 items-center justify-center py-6">
+                                <div className="text-center text-[var(--c-icon)] ts-13">
+                                    面板基础框架已搭建<br/>下一步将接入大模型解析逻辑
+                                </div>
+                                <button className="ui-btn ui-btn-primary w-full shadow-sm" disabled>
+                                    <span className="flex items-center gap-1.5 justify-center"><Loader2 size={16} className="animate-spin opacity-50" /> 准备就绪</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )
+            )}
         </div >
     );
 }
