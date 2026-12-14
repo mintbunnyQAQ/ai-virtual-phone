@@ -220,9 +220,19 @@ export type NovelAiPreset = {
     smeaDyn?: boolean;
 };
 
+export type NovelAiEndpointPreset = {
+    id: string;
+    name: string;
+    requestMode?: ImageGenerationRequestMode;
+    baseUrl: string;
+    apiKey: string;
+};
+
 export type NovelAiSettings = {
     apiKey: string;
     baseUrl?: string;
+    endpointPresets?: NovelAiEndpointPreset[];
+    activeEndpointPresetId?: string;
     activePresetId: string;
     presets: NovelAiPreset[];
 };

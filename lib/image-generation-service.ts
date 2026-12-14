@@ -746,7 +746,11 @@ export async function generateImageFromConfiguredApi(params: {
 
   // NovelAI 模式
   if (settings.provider === "novelai") {
-    const naiApiKey = settings.novelai?.apiKey?.trim();
+    const activeEndpoint = settings.novelai?.endpointPresets?.find(
+      preset => preset.id === settings.novelai?.activeEndpointPresetId,
+    ) || settings.novelai?.endpointPresets?.[0];
+    const naiApiKey = (activeEndpoint?.apiKey ?? settings.novelai?.apiKey ?? "").trim();
+    const naiBaseUrl = (activeEndpoint?.baseUrl ?? settings.novelai?.baseUrl ?? "").trim();
     if (!naiApiKey) return null;
 
     const presets = settings.novelai?.presets && settings.novelai.presets.length > 0
@@ -759,9 +763,10 @@ export async function generateImageFromConfiguredApi(params: {
     if (description) positiveParts.push(description);
     const fullPrompt = positiveParts.join(", ");
 
-    const data = settings.requestMode === "direct"
-      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: settings.novelai?.baseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal })
-      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: settings.novelai?.baseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal });
+    const naiRequestMode = activeEndpoint?.requestMode ?? settings.requestMode;
+    const data = naiRequestMode === "direct"
+      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal })
+      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
     const mimeType = data.mimeType || "image/png";

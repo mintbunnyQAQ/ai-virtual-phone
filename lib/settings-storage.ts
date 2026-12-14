@@ -9,6 +9,7 @@ import type {
     VoiceApiConfig,
     ImageGenerationSettings,
     OpenAiImagePreset,
+    NovelAiEndpointPreset,
     BindingConfig,
     BindingSlot,
     CharacterBinding,
@@ -667,6 +668,14 @@ export function saveVoiceConfigs(configs: VoiceApiConfig[]): void {
 
 // --- Image Generation Settings ──────────────────────────────────────────
 
+export const DEFAULT_NOVELAI_ENDPOINT_PRESET: NovelAiEndpointPreset = {
+    id: "preset_nai_endpoint_official",
+    name: "官方默认",
+    requestMode: "direct",
+    baseUrl: "",
+    apiKey: "",
+};
+
 export const DEFAULT_NOVELAI_PRESET: import("./settings-types").NovelAiPreset = {
     id: "preset_default_anime",
     name: "默认动漫预设",
@@ -695,6 +704,9 @@ export const DEFAULT_IMAGE_GENERATION_SETTINGS: ImageGenerationSettings = {
     extraPrompt: "",
     novelai: {
         apiKey: "",
+        baseUrl: "",
+        endpointPresets: [DEFAULT_NOVELAI_ENDPOINT_PRESET],
+        activeEndpointPresetId: DEFAULT_NOVELAI_ENDPOINT_PRESET.id,
         activePresetId: DEFAULT_NOVELAI_PRESET.id,
         presets: [DEFAULT_NOVELAI_PRESET],
     },
@@ -708,6 +720,20 @@ export const DEFAULT_IMAGE_GENERATION_SETTINGS: ImageGenerationSettings = {
         allowMascotUpload: false,
     },
 };
+
+function normalizeNovelAiEndpointPreset(
+    preset: Partial<NovelAiEndpointPreset> | null | undefined,
+    index: number,
+    fallbackRequestMode: ImageGenerationSettings["requestMode"] = DEFAULT_IMAGE_GENERATION_SETTINGS.requestMode,
+): NovelAiEndpointPreset {
+    return {
+        id: typeof preset?.id === "string" && preset.id.trim() ? preset.id.trim() : `preset_nai_endpoint_${Date.now()}_${index}`,
+        name: typeof preset?.name === "string" && preset.name.trim() ? preset.name.trim() : `渠道 ${index + 1}`,
+        requestMode: preset?.requestMode === "server" || preset?.requestMode === "direct" ? preset.requestMode : fallbackRequestMode,
+        baseUrl: typeof preset?.baseUrl === "string" ? preset.baseUrl : "",
+        apiKey: typeof preset?.apiKey === "string" ? preset.apiKey : "",
+    };
+}
 
 function normalizeNovelAiPreset(preset: Partial<import("./settings-types").NovelAiPreset> | null | undefined, index: number): import("./settings-types").NovelAiPreset {
     return {
@@ -781,6 +807,21 @@ function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSetti
     const activeOpenAiPreset = openaiPresets.find(preset => preset.id === activeOpenAiPresetId) || openaiPresets[0];
 
     const rawNai = settings?.novelai;
+    const naiEndpointPresets = Array.isArray(rawNai?.endpointPresets) && rawNai.endpointPresets.length > 0
+        ? rawNai.endpointPresets.map((preset, index) => normalizeNovelAiEndpointPreset(preset, index, requestMode))
+        : [normalizeNovelAiEndpointPreset({
+            id: DEFAULT_NOVELAI_ENDPOINT_PRESET.id,
+            name: typeof rawNai?.baseUrl === "string" && rawNai.baseUrl.trim() ? "自定义渠道" : DEFAULT_NOVELAI_ENDPOINT_PRESET.name,
+            requestMode,
+            baseUrl: rawNai?.baseUrl,
+            apiKey: rawNai?.apiKey,
+        }, 0, requestMode)];
+    const activeEndpointPresetId = typeof rawNai?.activeEndpointPresetId === "string"
+        && naiEndpointPresets.some(preset => preset.id === rawNai.activeEndpointPresetId)
+        ? rawNai.activeEndpointPresetId
+        : naiEndpointPresets[0].id;
+    const activeEndpointPreset = naiEndpointPresets.find(preset => preset.id === activeEndpointPresetId) || naiEndpointPresets[0];
+
     let naiPresets = Array.isArray(rawNai?.presets) && rawNai.presets.length > 0
         ? rawNai.presets.map((p, idx) => normalizeNovelAiPreset(p, idx))
         : [DEFAULT_NOVELAI_PRESET];
@@ -790,8 +831,10 @@ function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSetti
     }
 
     const novelai: import("./settings-types").NovelAiSettings = {
-        apiKey: typeof rawNai?.apiKey === "string" ? rawNai.apiKey : "",
-        baseUrl: typeof rawNai?.baseUrl === "string" ? rawNai.baseUrl : "",
+        apiKey: activeEndpointPreset.apiKey,
+        baseUrl: activeEndpointPreset.baseUrl,
+        endpointPresets: naiEndpointPresets,
+        activeEndpointPresetId,
         activePresetId,
         presets: naiPresets,
     };
@@ -800,7 +843,9 @@ function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSetti
         ...DEFAULT_IMAGE_GENERATION_SETTINGS,
         ...(settings || {}),
         provider,
-        requestMode: activeOpenAiPreset.requestMode,
+        requestMode: provider === "novelai"
+            ? (activeEndpointPreset.requestMode ?? requestMode)
+            : activeOpenAiPreset.requestMode,
         apiKey: activeOpenAiPreset.apiKey,
         baseUrl: activeOpenAiPreset.baseUrl,
         model: activeOpenAiPreset.model,

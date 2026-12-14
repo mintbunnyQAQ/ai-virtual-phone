@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { AlertCircle, Camera, ChevronDown, Image, Info, Plus, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
-import type { ImageGenerationSettings as ImageGenerationSettingsType, NovelAiPreset, OpenAiImagePreset } from "@/lib/settings-types";
+import type { ImageGenerationSettings as ImageGenerationSettingsType, NovelAiEndpointPreset, NovelAiPreset, OpenAiImagePreset } from "@/lib/settings-types";
 import {
     DEFAULT_IMAGE_GENERATION_SETTINGS,
+    DEFAULT_NOVELAI_ENDPOINT_PRESET,
     DEFAULT_NOVELAI_PRESET,
     loadImageGenerationSettings,
     saveImageGenerationSettings,
@@ -76,6 +77,7 @@ export function ImageGenerationSettings() {
     const [naiTokenStatus, setNaiTokenStatus] = useState<Status | null>(null);
     const [testPreviewUrl, setTestPreviewUrl] = useState<string | null>(null);
     const [pendingDeletePresetId, setPendingDeletePresetId] = useState<string | null>(null);
+    const [pendingDeleteNaiEndpointPresetId, setPendingDeleteNaiEndpointPresetId] = useState<string | null>(null);
     const [pendingDeleteOpenAiPresetId, setPendingDeleteOpenAiPresetId] = useState<string | null>(null);
     const openaiPresets = useMemo<OpenAiImagePreset[]>(() => (
         settings.openaiPresets?.length ? settings.openaiPresets : [{
@@ -167,14 +169,25 @@ export function ImageGenerationSettings() {
         persist({ ...settings, activeOpenAiPresetId: id, requestMode: active.requestMode, apiKey: active.apiKey, baseUrl: active.baseUrl, model: active.model, size: active.size, quality: active.quality, extraPrompt: active.extraPrompt });
     }, [openaiPresets, persist, settings]);
 
-    // NovelAI 预设管理与状态
+    // NovelAI 接口预设与参数预设管理
     const naiSettings = useMemo(() => {
         const nai = settings.novelai;
+        const endpointPresets: NovelAiEndpointPreset[] = nai?.endpointPresets && nai.endpointPresets.length > 0
+            ? nai.endpointPresets
+            : [{
+                ...DEFAULT_NOVELAI_ENDPOINT_PRESET,
+                baseUrl: nai?.baseUrl || "",
+                apiKey: nai?.apiKey || "",
+            }];
+        const activeEndpointPreset = endpointPresets.find(p => p.id === nai?.activeEndpointPresetId) || endpointPresets[0];
         const presets = nai?.presets && nai.presets.length > 0 ? nai.presets : [DEFAULT_NOVELAI_PRESET];
         const activePreset = presets.find(p => p.id === nai?.activePresetId) || presets[0];
         return {
-            apiKey: nai?.apiKey || "",
-            baseUrl: nai?.baseUrl || "",
+            apiKey: activeEndpointPreset.apiKey,
+            baseUrl: activeEndpointPreset.baseUrl,
+            endpointPresets,
+            activeEndpointPresetId: activeEndpointPreset.id,
+            activeEndpointPreset,
             activePresetId: activePreset.id,
             presets,
             activePreset,
@@ -182,14 +195,100 @@ export function ImageGenerationSettings() {
     }, [settings.novelai]);
 
     const updateNovelAi = useCallback((patch: Partial<import("@/lib/settings-types").NovelAiSettings>) => {
+        const nextEndpointPresets = patch.endpointPresets ?? naiSettings.endpointPresets;
+        const nextActiveEndpointPresetId = patch.activeEndpointPresetId ?? naiSettings.activeEndpointPresetId;
+        const nextActiveEndpoint = nextEndpointPresets.find(p => p.id === nextActiveEndpointPresetId) || nextEndpointPresets[0];
         persist({
             ...settings,
             novelai: {
-                apiKey: naiSettings.apiKey,
-                baseUrl: naiSettings.baseUrl,
+                apiKey: patch.apiKey ?? nextActiveEndpoint.apiKey,
+                baseUrl: patch.baseUrl ?? nextActiveEndpoint.baseUrl,
+                endpointPresets: nextEndpointPresets,
+                activeEndpointPresetId: nextActiveEndpoint.id,
                 activePresetId: naiSettings.activePresetId,
                 presets: naiSettings.presets,
                 ...patch,
+            },
+        });
+    }, [naiSettings, persist, settings]);
+
+    const updateActiveEndpointPreset = useCallback((patch: Partial<NovelAiEndpointPreset>) => {
+        const nextEndpointPresets = naiSettings.endpointPresets.map(p => (
+            p.id === naiSettings.activeEndpointPresetId ? { ...p, ...patch } : p
+        ));
+        const active = nextEndpointPresets.find(p => p.id === naiSettings.activeEndpointPresetId) || nextEndpointPresets[0];
+        persist({
+            ...settings,
+            requestMode: active.requestMode ?? settings.requestMode,
+            novelai: {
+                apiKey: active.apiKey,
+                baseUrl: active.baseUrl,
+                endpointPresets: nextEndpointPresets,
+                activeEndpointPresetId: active.id,
+                activePresetId: naiSettings.activePresetId,
+                presets: naiSettings.presets,
+            },
+        });
+    }, [naiSettings, persist, settings]);
+
+    const selectEndpointPreset = useCallback((presetId: string) => {
+        const active = naiSettings.endpointPresets.find(p => p.id === presetId);
+        if (!active) return;
+        setNaiTokenStatus(null);
+        persist({
+            ...settings,
+            requestMode: active.requestMode ?? settings.requestMode,
+            novelai: {
+                apiKey: active.apiKey,
+                baseUrl: active.baseUrl,
+                endpointPresets: naiSettings.endpointPresets,
+                activeEndpointPresetId: active.id,
+                activePresetId: naiSettings.activePresetId,
+                presets: naiSettings.presets,
+            },
+        });
+    }, [naiSettings, persist, settings]);
+
+    const addEndpointPreset = useCallback(() => {
+        const newId = `preset_nai_endpoint_${Date.now()}`;
+        const newPreset: NovelAiEndpointPreset = {
+            ...naiSettings.activeEndpointPreset,
+            requestMode: naiSettings.activeEndpointPreset.requestMode ?? settings.requestMode,
+            id: newId,
+            name: `${naiSettings.activeEndpointPreset.name.trim() || "接口预设"} (副本)`,
+        };
+        setNaiTokenStatus(null);
+        persist({
+            ...settings,
+            requestMode: newPreset.requestMode ?? settings.requestMode,
+            novelai: {
+                apiKey: newPreset.apiKey,
+                baseUrl: newPreset.baseUrl,
+                endpointPresets: [...naiSettings.endpointPresets, newPreset],
+                activeEndpointPresetId: newId,
+                activePresetId: naiSettings.activePresetId,
+                presets: naiSettings.presets,
+            },
+        });
+    }, [naiSettings, persist, settings]);
+
+    const deleteEndpointPreset = useCallback((presetId: string) => {
+        if (naiSettings.endpointPresets.length <= 1) return;
+        const deletedIndex = naiSettings.endpointPresets.findIndex(p => p.id === presetId);
+        if (deletedIndex < 0) return;
+        const nextPresets = naiSettings.endpointPresets.filter(p => p.id !== presetId);
+        const nextActive = nextPresets[Math.min(deletedIndex, nextPresets.length - 1)];
+        setNaiTokenStatus(null);
+        persist({
+            ...settings,
+            requestMode: nextActive.requestMode ?? settings.requestMode,
+            novelai: {
+                apiKey: nextActive.apiKey,
+                baseUrl: nextActive.baseUrl,
+                endpointPresets: nextPresets,
+                activeEndpointPresetId: nextActive.id,
+                activePresetId: naiSettings.activePresetId,
+                presets: naiSettings.presets,
             },
         });
     }, [naiSettings, persist, settings]);
@@ -362,61 +461,100 @@ export function ImageGenerationSettings() {
                     </Select>
                 </div>
 
-                <div className="flex flex-col gap-1">
-                    <label className="menu-desc ml-1">请求方式</label>
-                    <Select
-                        value={settings.requestMode}
-                        onChange={(event) => updateSettings({
-                            requestMode: event.target.value as ImageGenerationSettingsType["requestMode"],
-                        })}
-                    >
-                        <option value="server">服务端转发（推荐，可避免跨域报错）</option>
-                        <option value="direct">浏览器直连（需接口允许 CORS 跨域）</option>
-                    </Select>
-                </div>
-
                 {settings.provider === "novelai" ? (
                     /* --- NovelAI 配置面板 --- */
                     <>
+                        {/* 接口与密钥预设管理栏 */}
+                        <div className="flex flex-col gap-2 rounded-xl bg-[var(--c-input)]/40 p-3 border border-[var(--c-card-border)]">
+                            <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                <label className="menu-label text-sm font-semibold">NovelAI 接口预设</label>
+                                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                                    <button
+                                        type="button"
+                                        onClick={addEndpointPreset}
+                                        className="ui-btn ui-btn-soft-action min-h-11 !px-3 !py-2 text-xs flex items-center gap-1"
+                                        title="复制当前接口配置为新预设"
+                                    >
+                                        <Plus size={14} />
+                                        新建预设
+                                    </button>
+                                    {naiSettings.endpointPresets.length > 1 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setPendingDeleteNaiEndpointPresetId(naiSettings.activeEndpointPresetId)}
+                                            className="ui-btn ui-btn-danger min-h-11 !px-3 !py-2 text-xs flex items-center gap-1"
+                                            title="删除当前选中的接口预设"
+                                        >
+                                            <Trash2 size={14} />
+                                            删除预设
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div className="flex flex-col gap-1">
+                                    <span className="menu-desc ml-1">切换当前预设</span>
+                                    <Select
+                                        value={naiSettings.activeEndpointPresetId}
+                                        onChange={(event) => selectEndpointPreset(event.target.value)}
+                                    >
+                                        {naiSettings.endpointPresets.map(p => (
+                                            <option key={p.id} value={p.id}>{p.name.trim() || "未命名渠道"}</option>
+                                        ))}
+                                    </Select>
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                    <span className="menu-desc ml-1">预设名称</span>
+                                    <Input
+                                        type="text"
+                                        value={naiSettings.activeEndpointPreset.name}
+                                        onChange={(event) => updateActiveEndpointPreset({ name: event.target.value })}
+                                        placeholder="如：官方默认 / 某公益站"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
                         <div className="flex flex-col gap-1">
-                            <label className="menu-desc ml-1">接口渠道</label>
+                            <label className="menu-desc ml-1">请求方式</label>
                             <Select
-                                value={naiSettings.baseUrl ? "custom" : "official"}
-                                onChange={(event) => {
-                                    if (event.target.value === "official") {
-                                        updateNovelAi({ baseUrl: "" });
-                                    } else {
-                                        updateNovelAi({ baseUrl: "https://" });
-                                    }
-                                }}
+                                value={naiSettings.activeEndpointPreset.requestMode ?? settings.requestMode}
+                                onChange={(event) => updateActiveEndpointPreset({
+                                    requestMode: event.target.value as ImageGenerationSettingsType["requestMode"],
+                                })}
                             >
-                                <option value="official">NovelAI 官方接口</option>
-                                <option value="custom">自定义渠道 (公益站/中转)</option>
+                                <option value="server">服务端转发（推荐，可避免跨域报错）</option>
+                                <option value="direct">浏览器直连（需接口允许 CORS 跨域）</option>
                             </Select>
                         </div>
-                        {naiSettings.baseUrl ? (
-                            <div className="flex flex-col gap-1">
-                                <label className="menu-desc ml-1">自定义接口地址 (Base URL)</label>
-                                <Input
-                                    type="url"
-                                    value={naiSettings.baseUrl}
-                                    onChange={(event) => updateNovelAi({ baseUrl: event.target.value })}
-                                    placeholder="https://api.example.com"
-                                />
-                            </div>
-                        ) : null}
+
                         <div className="flex flex-col gap-1">
-                            <label className="menu-desc ml-1">NovelAI API Token</label>
+                            <label className="menu-desc ml-1">接口地址 (Base URL)</label>
+                            <Input
+                                type="url"
+                                value={naiSettings.baseUrl}
+                                onChange={(event) => {
+                                    updateActiveEndpointPreset({ baseUrl: event.target.value });
+                                    setNaiTokenStatus(null);
+                                }}
+                                placeholder="留空使用官方默认 (https://image.novelai.net)"
+                            />
+                            <span className="menu-desc ml-1">留空走官方原生接口；使用公益站/中转渠道时填写其根地址或完整生图地址。</span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">NovelAI API Token / 渠道密钥</label>
                             <Input
                                 type="password"
                                 value={naiSettings.apiKey}
                                 onChange={(event) => {
-                                    updateNovelAi({ apiKey: event.target.value });
+                                    updateActiveEndpointPreset({ apiKey: event.target.value });
                                     setNaiTokenStatus(null);
                                 }}
-                                placeholder="pst-..."
+                                placeholder="pst-... 或渠道提供的 API Key"
                             />
-                            <span className="menu-desc ml-1">可在 NovelAI 官网 Account 页面获取 Persistent API Token。</span>
+                            <span className="menu-desc ml-1">官方渠道可在 NovelAI 官网 Account 页面获取 Persistent API Token；自定义渠道填写对应密钥。</span>
                             {naiTokenStatus && (
                                 <div role={naiTokenStatus.success ? "status" : "alert"} className="mt-2">
                                     <Alert variant={naiTokenStatus.success ? "success" : "danger"}>
@@ -971,6 +1109,21 @@ export function ImageGenerationSettings() {
                         setPendingDeleteOpenAiPresetId(null);
                     }}
                     onCancel={() => setPendingDeleteOpenAiPresetId(null)}
+                />
+            )}
+            {pendingDeleteNaiEndpointPresetId && (
+                <ConfirmDialog
+                    title="确认删除接口预设？"
+                    message={`接口预设“${naiSettings.endpointPresets.find(p => p.id === pendingDeleteNaiEndpointPresetId)?.name || "未命名渠道"}”删除后无法恢复，其中的地址和密钥也会一起删除。`}
+                    icon={Trash2}
+                    variant="danger"
+                    confirmLabel="确认删除"
+                    cancelLabel="取消"
+                    onConfirm={() => {
+                        deleteEndpointPreset(pendingDeleteNaiEndpointPresetId);
+                        setPendingDeleteNaiEndpointPresetId(null);
+                    }}
+                    onCancel={() => setPendingDeleteNaiEndpointPresetId(null)}
                 />
             )}
             {pendingDeletePresetId && (
